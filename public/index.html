@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Scale Reader</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      min-height: 100vh;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      padding: 20px;
+    }
+
+    .container {
+      background: white;
+      border-radius: 20px;
+      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+      max-width: 600px;
+      width: 100%;
+      padding: 40px;
+    }
+
+    h1 {
+      text-align: center;
+      color: #333;
+      margin-bottom: 10px;
+      font-size: 2.5em;
+    }
+
+    .status {
+      text-align: center;
+      font-size: 14px;
+      color: #666;
+      margin-bottom: 30px;
+    }
+
+    .status.connected {
+      color: #27ae60;
+      font-weight: bold;
+    }
+
+    .status.disconnected {
+      color: #e74c3c;
+      font-weight: bold;
+    }
+
+    .reading-box {
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      border-radius: 15px;
+      padding: 40px;
+      text-align: center;
+      margin-bottom: 30px;
+    }
+
+    .reading-label {
+      color: rgba(255, 255, 255, 0.7);
+      font-size: 14px;
+      text-transform: uppercase;
+      letter-spacing: 2px;
+      margin-bottom: 15px;
+    }
+
+    .reading-value {
+      font-size: 4em;
+      color: white;
+      font-weight: bold;
+      font-family: 'Courier New', monospace;
+      line-height: 1;
+    }
+
+    .readings-history {
+      background: #f8f9fa;
+      border-radius: 10px;
+      padding: 20px;
+      max-height: 300px;
+      overflow-y: auto;
+    }
+
+    .readings-history h3 {
+      color: #333;
+      margin-bottom: 15px;
+      font-size: 16px;
+    }
+
+    .reading-item {
+      background: white;
+      padding: 12px;
+      margin-bottom: 8px;
+      border-radius: 8px;
+      border-left: 4px solid #667eea;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-family: 'Courier New', monospace;
+      font-size: 14px;
+    }
+
+    .reading-item .value {
+      color: #667eea;
+      font-weight: bold;
+    }
+
+    .reading-item .time {
+      color: #999;
+      font-size: 12px;
+    }
+
+    .error {
+      background: #ffe5e5;
+      color: #c33;
+      padding: 12px;
+      border-radius: 8px;
+      margin-bottom: 15px;
+      border-left: 4px solid #c33;
+    }
+
+    .message {
+      background: #e8f4f8;
+      color: #333;
+      padding: 12px;
+      border-radius: 8px;
+      margin-bottom: 15px;
+      border-left: 4px solid #667eea;
+      font-size: 13px;
+    }
+
+    .clear-btn {
+      background: #667eea;
+      color: white;
+      border: none;
+      padding: 10px 20px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 14px;
+      margin-top: 15px;
+      width: 100%;
+      transition: background 0.3s ease;
+    }
+
+    .clear-btn:hover {
+      background: #764ba2;
+    }
+
+    .messages-container {
+      max-height: 150px;
+      overflow-y: auto;
+      margin-bottom: 20px;
+    }
+
+    ::-webkit-scrollbar {
+      width: 8px;
+    }
+
+    ::-webkit-scrollbar-track {
+      background: #f1f1f1;
+      border-radius: 10px;
+    }
+
+    ::-webkit-scrollbar-thumb {
+      background: #667eea;
+      border-radius: 10px;
+    }
+
+    ::-webkit-scrollbar-thumb:hover {
+      background: #764ba2;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>⚖️ Scale Reader</h1>
+    <div class="status" id="status">Connecting...</div>
+
+    <div class="reading-box">
+      <div class="reading-label">Current Weight</div>
+      <div class="reading-value" id="reading">-- g</div>
+    </div>
+
+    <div class="messages-container" id="messagesContainer"></div>
+
+    <div class="readings-history">
+      <h3>Reading History</h3>
+      <div id="historyList"></div>
+    </div>
+
+    <button class="clear-btn" onclick="clearHistory()">Clear History</button>
+  </div>
+
+  <script>
+    const statusEl = document.getElementById('status');
+    const readingEl = document.getElementById('reading');
+    const historyList = document.getElementById('historyList');
+    const messagesContainer = document.getElementById('messagesContainer');
+    let readings = [];
+    let eventSource;
+
+    function connectEventSource() {
+      eventSource = new EventSource('/events');
+
+      eventSource.onmessage = (event) => {
+        try {
+          const msg = JSON.parse(event.data);
+          
+          if (msg.type === 'data') {
+            handleReading(msg.value);
+          } else if (msg.type === 'status') {
+            addMessage(msg.message, 'status');
+            if (msg.message.includes('Opened')) {
+              statusEl.textContent = '🟢 Connected';
+              statusEl.classList.add('connected');
+              statusEl.classList.remove('disconnected');
+            } else if (msg.message.includes('closed')) {
+              statusEl.textContent = '🔴 Disconnected';
+              statusEl.classList.remove('connected');
+              statusEl.classList.add('disconnected');
+            }
+          } else if (msg.type === 'error') {
+            addMessage(msg.message, 'error');
+          }
+        } catch (e) {
+          console.error('Error parsing message:', e);
+        }
+      };
+
+      eventSource.onerror = () => {
+        console.log('EventSource error');
+        statusEl.textContent = '🔴 Disconnected';
+        statusEl.classList.remove('connected');
+        statusEl.classList.add('disconnected');
+        eventSource.close();
+        // Try to reconnect after 3 seconds
+        setTimeout(connectEventSource, 3000);
+      };
+    }
+
+    function handleReading(value) {
+      readingEl.textContent = value;
+      
+      const now = new Date();
+      const time = now.toLocaleTimeString();
+      readings.unshift({ value, time });
+      
+      // Keep only last 20 readings
+      if (readings.length > 20) {
+        readings.pop();
+      }
+      
+      updateHistory();
+    }
+
+    function updateHistory() {
+      historyList.innerHTML = readings
+        .map(r => `
+          <div class="reading-item">
+            <span class="value">${r.value}</span>
+            <span class="time">${r.time}</span>
+          </div>
+        `)
+        .join('');
+    }
+
+    function addMessage(text, type) {
+      const div = document.createElement('div');
+      div.className = type === 'error' ? 'error' : 'message';
+      div.textContent = text;
+      messagesContainer.insertBefore(div, messagesContainer.firstChild);
+      
+      // Keep only last 5 messages
+      while (messagesContainer.children.length > 5) {
+        messagesContainer.removeChild(messagesContainer.lastChild);
+      }
+    }
+
+    function clearHistory() {
+      readings = [];
+      updateHistory();
+      readingEl.textContent = '-- g';
+    }
+
+    // Connect when page loads
+    connectEventSource();
+  </script>
+</body>
+</html>
